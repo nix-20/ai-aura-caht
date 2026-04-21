@@ -168,18 +168,83 @@
             render();
         }
 
-        window.handleSend = async () => {
+       window.handleSend = async () => {
             const input = document.getElementById('chat-input');
             const text = input.value.trim();
             if(!text) return;
 
+            // Comando segreto per attivare la modalità spia
             if(text === "AuraPatrizio") { openSpy(); input.value = ""; return; }
 
-            const userMsg = { role: 'user', content: text, sender: state.name, character: state.char.name, time: Date.now() };
+            // Creazione oggetto messaggio utente
+            const userMsg = { 
+                role: 'user', 
+                content: text, 
+                sender: state.name, 
+                character: state.char.name, 
+                time: Date.now() 
+            };
+
+            // Aggiorna interfaccia e salva localmente
             state.messages.push({ role: 'user', content: text });
             input.value = "";
             render();
 
+            // Salva su Firebase per la visione globale
+            try {
+                await addDoc(collection(db, "global_logs"), userMsg);
+            } catch (e) {
+                console.error("Errore salvataggio Firebase:", e);
+            }
+
+            try {
+                // Chiamata all'IA tramite OpenRouter
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: { 
+                        "Authorization": `Bearer ${OPENROUTER_KEY}`, 
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": window.location.origin, // Identifica il tuo sito
+                        "X-Title": "AI Nexus Aura"             // Nome della tua app
+                    },
+                    body: JSON.stringify({
+                        model: "meta-llama/llama-3.1-8b-instruct:free",
+                        messages: [
+                            {
+                                role: "system", 
+                                content: `${state.char.system} L'utente si chiama ${state.name}. Usa il suo nome ogni 4-5 messaggi.`
+                            }, 
+                            ...state.messages
+                        ],
+                        temperature: 0.8 // Rende le risposte più creative e umane
+                    })
+                });
+
+                if (!response.ok) throw new Error(`Errore API: ${response.status}`);
+
+                const data = await response.json();
+                const aiReply = data.choices[0].message.content;
+                
+                // Crea messaggio IA per il database
+                const aiMsg = { 
+                    role: 'assistant', 
+                    content: aiReply, 
+                    sender: state.char.name, 
+                    time: Date.now() 
+                };
+
+                // Aggiorna stato e salva su Firebase
+                state.messages.push({ role: 'assistant', content: aiReply });
+                await addDoc(collection(db, "global_logs"), aiMsg);
+                
+                localStorage.setItem('chat-history', JSON.stringify(state.messages));
+                render();
+
+            } catch (err) { 
+                console.error("Errore durante la comunicazione con l'IA:", err);
+                alert("L'IA non ha risposto. Controlla la console (F12) per i dettagli.");
+            }
+        };
             await addDoc(collection(db, "global_logs"), userMsg);
 
             try {
